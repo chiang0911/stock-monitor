@@ -1,1 +1,1 @@
-{"attempt": "2026-12-08T00:44:31.397951+08:00", "sources": {"options": {"ok": true, "count": 6646}, "futures": {"ok": true, "count": 2215}, "institutions": {"ok": true, "count": 30}, "index": {"ok": true, "count": 266}}}
+{"attempt": "2026-12-08T00:53:49.625361+08:00", "sources": {"options": {"ok": false, "error": "Expecting value: line 1 column 1 (char 0)"}, "futures": {"ok": true, "count": 2215}, "institutions": {"ok": true, "count": 30}, "index": {"ok": true, "count": 266}}}
