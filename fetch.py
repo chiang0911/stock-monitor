@@ -11,9 +11,14 @@ for key,url in urls.items():
   if key=='options': rows=[r for r in rows if str(r.get('Contract',r.get('契約',''))).startswith('TXO') or str(r.get('Contract',r.get('契約',''))).startswith('TX')]
   if not rows: raise ValueError('no matching rows')
   payload={'fetched':now,'source':url,'rows':rows}; (root/(key+'.json')).write_text(json.dumps(payload,ensure_ascii=False),encoding='utf8')
-  day=str(rows[0].get('Date',rows[0].get('日期',''))).replace('/','').replace('-','')
-  if day.isdigit() and len(day) in (7,8):
-   folder=root/'history'/day; folder.mkdir(parents=True,exist_ok=True); (folder/(key+'.json')).write_text(json.dumps(payload,ensure_ascii=False),encoding='utf8')
+  groups={}
+  for row in rows:
+   day=str(row.get('Date',row.get('日期',''))).replace('/','').replace('-','')
+   if day.isdigit() and len(day)==7: day=str(int(day[:3])+1911)+day[3:]
+   if day.isdigit() and len(day)==8: groups.setdefault(day,[]).append(row)
+  for day, group in groups.items():
+   folder=root/'history'/day; folder.mkdir(parents=True,exist_ok=True)
+   (folder/(key+'.json')).write_text(json.dumps(dict(payload,rows=group),ensure_ascii=False),encoding='utf8')
   status[key]={'ok':True,'count':len(rows)}
  except Exception as e: status[key]={'ok':False,'error':str(e)}
 (root/'status.json').write_text(json.dumps({'attempt':now,'sources':status},ensure_ascii=False),encoding='utf8')
