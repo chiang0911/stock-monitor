@@ -1,0 +1,57 @@
+name: Diagnose 00406A Browser
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install browser
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Probe official browser pages
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from urllib.parse import urlsplit
+          import re
+          urls = ['https://www.ctbcinvestments.com/Etf/Buyback', 'https://www.ctbcinvestments.com/Etf/00682450/Info', 'https://etf.ujusoft.com/fund/00406A']
+          def clean(url):
+              p = urlsplit(url)
+              return p.scheme + '://' + p.netloc + p.path
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              for url in urls:
+                  print('\n===', url, '===', flush=True)
+                  page = browser.new_page(locale='zh-TW')
+                  def response(r):
+                      if r.request.resource_type not in ('xhr','fetch'): return
+                      print('API', r.status, r.request.method, clean(r.url), flush=True)
+                      try:
+                          if r.status != 200: return
+                          body = r.text()
+                          for term in ('00406A','00682450','期貨','選擇權','賣出買權','TXO'):
+                              match = re.search(re.escape(term), body, re.I)
+                              if match:
+                                  sample = body[max(0,match.start()-80):match.end()+180]
+                                  print('MATCH', term, re.sub(r'\s+', ' ', sample), flush=True)
+                      except Exception as exc:
+                          print('Response unavailable:', type(exc).__name__)
+                  page.on('response', response)
+                  try:
+                      r = page.goto(url, wait_until='domcontentloaded', timeout=45000)
+                      print('PAGE', r.status if r else None)
+                      page.wait_for_timeout(8000)
+                      text = page.locator('body').inner_text(timeout=15000)
+                      print('VISIBLE', text[:6500])
+                      print('LINKS', page.locator('a').evaluate_all("els => els.filter(a => /00406A|申購買回|持股|投資組合|下載/.test(a.innerText)).map(a => a.innerText.trim()).slice(0,40)"))
+                      print('SELECTS', page.locator('select').evaluate_all("els => els.map(s => Array.from(s.options).map(o => o.text).filter(t => /00406A|台灣收益/.test(t)))"))
+                  except Exception as exc:
+                      print('PAGE ERROR', type(exc).__name__, str(exc)[:300])
+                  finally:
+                      page.close()
+              browser.close()
+          PY
