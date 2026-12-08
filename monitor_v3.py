@@ -348,7 +348,7 @@ def stock_market(dates, snapshots, cache):
             volume = quote.get("volume")
             ratio = volume/mean(present) if volume is not None and len(present) == 20 and mean(present) > 0 else None
             records[code] = {**quote, **inst, "volume_ratio": ratio, "volume_samples": len(present)}
-        matched = [r for r in records.values() if r.get("total") is not None and r.get("close", 0) and r.get("amount")]
+        matched = [r for r in records.values() if r.get("total") is not None and (r.get("close") or 0) > 0 and (r.get("amount") or 0) > 0]
         complete = len(matched) == len(records) and bool(records)
         result[d] = {"rows": records, "matched": len(matched), "count": len(records),
                      "proxy": sum(r["total"]*r["close"] for r in matched)/sum(r["amount"] for r in matched) if complete else None,
@@ -394,6 +394,8 @@ def update(backfill_days=2):
         status[key] = result
 
     def save_fund(d, stocks, units):
+        if snapshots and d < max(snapshots):
+            raise ValueError(f"基金持股來源回傳舊資料日 {d}")
         snapshots[d] = stocks
         for date_, unit in units.items():
             funds.setdefault(date_, {}).update(unit)
@@ -401,8 +403,16 @@ def update(backfill_days=2):
 
     def store_day(key, d, records):
         series = cache.setdefault(key, {})
+        if series and d < max(series):
+            raise ValueError(f"來源回傳舊資料日 {d}")
+        previous = series.get(d)
+        if isinstance(previous, dict) and isinstance(records, dict):
+            records = {**previous, **{
+                code: {**previous.get(code, {}), **{key: value for key, value in row.items() if value is not None}}
+                for code, row in records.items()
+            }}
         series[d] = records
-        return max(series)
+        return d
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         pending = {key: pool.submit(request, url) for key, url in SOURCES.items()}
