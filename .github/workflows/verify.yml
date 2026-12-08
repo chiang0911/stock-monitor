@@ -1,0 +1,30 @@
+name: 驗證籌碼監控
+
+on:
+  push:
+    branches: [v3-test]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 執行單元測試及語法檢查
+        run: |
+          python -m unittest discover -s tests -v
+          python -m py_compile fetch.py monitor_v3.py research.py validate_update.py
+          node --check monitor-v3.js
