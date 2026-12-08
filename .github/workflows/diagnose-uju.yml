@@ -1,0 +1,55 @@
+name: Diagnose Uju API
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser library
+        run: pip install playwright
+      - name: Probe public API
+        run: |
+          python - <<'PY'
+          import json, shutil
+          from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
+          from playwright.sync_api import sync_playwright
+          def safe_url(url):
+              p=urlsplit(url)
+              q=[(k,v if k.lower() in ('code','fund','symbol','tab','date','limit','page') else '[redacted]') for k,v in parse_qsl(p.query)]
+              return urlunsplit((p.scheme,p.netloc,p.path,urlencode(q),''))
+          def report(r):
+              if r.request.resource_type not in ('fetch','xhr'): return
+              if not (urlsplit(r.url).hostname or '').endswith('.ujusoft.com'): return
+              print('API',r.request.method,r.status,safe_url(r.url),flush=True)
+              try:
+                  d=r.json()
+                  def shape(x,depth=0):
+                      if depth>4: return type(x).__name__
+                      if isinstance(x,dict): return {k:shape(v,depth+1) for k,v in list(x.items())[:40]}
+                      if isinstance(x,list): return {'count':len(x),'first':shape(x[0],depth+1) if x else None}
+                      return type(x).__name__
+                  print('JSON',json.dumps(shape(d),ensure_ascii=False),flush=True)
+              except Exception: print('Non-JSON response',flush=True)
+          with sync_playwright() as p:
+              exe=shutil.which('google-chrome') or shutil.which('chromium')
+              if not exe: raise RuntimeError('No preinstalled Chrome found')
+              browser=p.chromium.launch(executable_path=exe,headless=True)
+              for tab in ('current','settlements','history','quality'):
+                  print('\n=== TAB',tab,'===',flush=True)
+                  page=browser.new_page()
+                  page.on('response',report)
+                  url='https://etf.ujusoft.com/fund/00406A#/derivatives/00406A'+('' if tab=='current' else '?tab='+tab)
+                  try:
+                      page.goto(url,wait_until='domcontentloaded',timeout=45000)
+                      page.wait_for_timeout(10000)
+                      print('PAGE',page.locator('body').inner_text(timeout=10000)[:4500],flush=True)
+                  except Exception as e: print('PAGE ERROR',str(e),flush=True)
+                  finally: page.close()
+              browser.close()
+          PY
