@@ -102,10 +102,17 @@ try:
   if not isinstance(a,list): raise ValueError('Missing '+k)
   z[k]=[r for r in a if isinstance(r,dict) and r.get('etf_code')=='00406A']
  for k in ('current_options','current_futures'):
-  if any(r.get('trade_date')!=day for r in z[k]): raise ValueError('Mixed current dates')
+  def normalize_date(value):
+   s=str(value).replace('-','').replace('/','')
+   return datetime.datetime.strptime(s,'%Y%m%d').date().isoformat()
+  for r in z[k]: r['trade_date']=normalize_date(r.get('trade_date'))
+  dates=sorted({r['trade_date'] for r in z[k]})
+  print(k, 'source dates:', dates, 'reference:', day)
+  z[k+'_other_dates']=[r for r in z[k] if r['trade_date']!=day]
+  z[k]=[r for r in z[k] if r['trade_date']==day]
   for r in z[k]:
    if not math.isfinite(float(r['contracts'])) or not r.get('contract_code'): raise ValueError('Invalid contract')
- if not z['current_options'] and not z['current_futures']: raise ValueError('No fund positions returned; not assumed zero')
+ if not z['current_options'] and not z['current_futures']: raise ValueError('No positions matching reference date '+day+'; other dates: '+str({k:[r['trade_date'] for r in z[k+'_other_dates']] for k in ('current_options','current_futures')}))
  save('00406A-v16.json',z)
  folder=root/'history'/z['date']; folder.mkdir(parents=True,exist_ok=True)
  (folder/'00406A-v16.json').write_text(json.dumps(z,ensure_ascii=False,allow_nan=False),encoding='utf8')
