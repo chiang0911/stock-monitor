@@ -1,5 +1,6 @@
 import csv, io, json, urllib.request, pathlib, datetime
 from zoneinfo import ZoneInfo
+from monitor_v3 import write as atomic_write, dated
 root=pathlib.Path('data'); root.mkdir(exist_ok=True)
 urls={'options':'https://openapi.taifex.com.tw/v1/DailyMarketReportOpt','futures':'https://openapi.taifex.com.tw/v1/DailyMarketReportFut','institutions':'https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate','index':'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX'}
 status={}; now=datetime.datetime.now(ZoneInfo('Asia/Taipei')).isoformat()
@@ -12,16 +13,22 @@ for key,url in urls.items():
   if not isinstance(rows,list) or not rows or not isinstance(rows[0],dict): raise ValueError('unexpected or empty response')
   if key=='options': rows=[r for r in rows if str(r.get('Contract',r.get('契約',''))).startswith('TXO') or str(r.get('Contract',r.get('契約',''))).startswith('TX')]
   if not rows: raise ValueError('no matching rows')
-  payload={'fetched':now,'source':url,'rows':rows}; (root/(key+'.json')).write_text(json.dumps(payload,ensure_ascii=False),encoding='utf8')
   groups={}
   for row in rows:
-   day=str(row.get('Date',row.get('日期',''))).replace('/','').replace('-','')
-   if day.isdigit() and len(day)==7: day=str(int(day[:3])+1911)+day[3:]
-   if day.isdigit() and len(day)==8: groups.setdefault(day,[]).append(row)
+   day=dated(row.get('Date',row.get('日期')))
+   groups.setdefault(day,[]).append(row)
+  newest=max(groups)
+  payload={'date':newest,'fetched':now,'source':url,'rows':rows}
+  save_market=root/(key+'.json')
+  if save_market.exists():
+   old=json.loads(save_market.read_text(encoding='utf8'))
+   old_date=max(dated(r.get('Date',r.get('日期'))) for r in old['rows'])
+   if newest<old_date:
+    raise ValueError('來源日期 '+newest+' 早於現有資料 '+old_date)
   for day, group in groups.items():
-   folder=root/'history'/day; folder.mkdir(parents=True,exist_ok=True)
-   (folder/(key+'.json')).write_text(json.dumps(dict(payload,rows=group),ensure_ascii=False),encoding='utf8')
-  status[key]={'ok':True,'count':len(rows)}
+   atomic_write(root/'history'/day/(key+'.json'),dict(payload,date=day,rows=group))
+  atomic_write(save_market,payload)
+  status[key]={'ok':True,'count':len(rows),'date':newest}
  except Exception as e: status[key]={'ok':False,'error':str(e)}
 
 import re, math
@@ -58,7 +65,12 @@ def extract(doc):
  return {'date':d,'rows':rows}
 
 def save(name,payload):
- (root/name).write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf8')
+ path=root/name
+ if path.exists() and payload.get('date'):
+  previous=json.loads(path.read_text(encoding='utf8')).get('date')
+  if previous and dated(payload['date'])<dated(previous):
+   raise ValueError('來源日期 '+payload['date']+' 早於現有資料 '+previous)
+ atomic_write(path,payload)
 # Public fund summary; do not infer contracts from strategy labels.
 from html.parser import HTMLParser
 class Visible(HTMLParser):
@@ -88,7 +100,7 @@ def summary(raw):
 try:
  url='https://etf.ujusoft.com/fund/00406A'; z=summary(fetch_text(url)); z.update(source=url,fetched=now)
  target=root/'history'/z['date']; target.mkdir(parents=True,exist_ok=True)
- (target/'00406A-summary.json').write_text(json.dumps(z,ensure_ascii=False),encoding='utf8')
+ atomic_write(target/'00406A-summary.json',z)
  save('00406A-summary.json',z); status['fund_stocks']={'ok':True,'count':len(z['rows'])}
 except Exception as exc: status['fund_stocks']={'ok':False,'error':str(exc)}
 try:
@@ -115,7 +127,7 @@ try:
  if not z['current_options'] and not z['current_futures']: raise ValueError('No positions matching reference date '+day+'; other dates: '+str({k:[r['trade_date'] for r in z[k+'_other_dates']] for k in ('current_options','current_futures')}))
  save('00406A-v16.json',z)
  folder=root/'history'/z['date']; folder.mkdir(parents=True,exist_ok=True)
- (folder/'00406A-v16.json').write_text(json.dumps(z,ensure_ascii=False,allow_nan=False),encoding='utf8')
+ atomic_write(folder/'00406A-v16.json',z)
  status['00406A']={'ok':True,'count':len(z['current_options'])+len(z['current_futures'])}
 except Exception as exc: status['00406A']={'ok':False,'error':str(exc)}
 try:
@@ -136,5 +148,5 @@ try:
  if not m or '00406A' not in s: raise ValueError('Fund size not recognized')
  save('00406A-size.json',{'source':url,'fetched':now,'size':float(m[1].replace(',',''))}); status['fund_size']={'ok':True,'count':1}
 except Exception as exc: status['fund_size']={'ok':False,'error':str(exc)}
-(root/'status.json').write_text(json.dumps({'attempt':now,'sources':status},ensure_ascii=False),encoding='utf8')
+atomic_write(root/'status.json',{'attempt':now,'sources':status})
 print(status)
