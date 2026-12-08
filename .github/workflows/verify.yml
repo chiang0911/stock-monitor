@@ -31,4 +31,13 @@ jobs:
 
       - name: JavaScript syntax check
         run: node --check monitor-v3.js
+      - name: Install browser dependencies
+        run: pip install playwright requests
 
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Test live data collection
+        run: |
+          python fetch.py
+          python monitor_v3.py
