@@ -59,16 +59,39 @@ def extract(doc):
 
 def save(name,payload):
  (root/name).write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf8')
+# Public fund summary; do not infer contracts from strategy labels.
+from html.parser import HTMLParser
+class Visible(HTMLParser):
+ def __init__(self): super().__init__(); self.parts=[]; self.skip=0
+ def handle_starttag(self,tag,attrs):
+  if tag in ('script','style'): self.skip+=1
+ def handle_endtag(self,tag):
+  if tag in ('script','style'): self.skip=max(0,self.skip-1)
+ def handle_data(self,s):
+  if not self.skip: self.parts.append(s)
+def summary(raw):
+ t=Visible(); t.feed(raw); text=' '.join(' '.join(t.parts).split())
+ m=re.search(r'00406A.{0,100}?持股摘要\s*[（(]資料日\s*(\d{4}-\d{2}-\d{2})[）)]',text)
+ if not m: raise ValueError('No dated fund summary')
+ day=datetime.date.fromisoformat(m[1]).strftime('%Y%m%d'); section=text[m.end():m.end()+1800]
+ count=re.search(r'目前持有\s*(\d+)\s*檔股票',section)
+ if not count: raise ValueError('No stock count')
+ head=re.search(r'前十大持股[（(]依市值權重[）)]',section)
+ rows=[]
+ if head:
+  for r in re.finditer(r'([\u4e00-\u9fffA-Za-z0-9-]{1,25})\s*[（(](\d{4,6}[A-Z]?)[）)]\s*(\d+(?:\.\d+)?)\s*%',section[head.end():]):
+   if len(rows)>=10 or any(x['code']==r[2] for x in rows): break
+   weight=float(r[3]);
+   if not 0<=weight<=100: break
+   rows.append({'name':r[1],'code':r[2],'weight':weight})
+ return {'date':day,'stock_count':int(count[1]),'covered_call':True if re.search(r'有賣出買權\s*[（(]Covered Call',section[:head.start() if head else 200]) else None,'rows':rows}
 try:
- url='https://etf.ujusoft.com/api/health'; z=extract(json.loads(fetch_text(url))); z.update(source=url,fetched=now)
+ url='https://etf.ujusoft.com/fund/00406A'; z=summary(fetch_text(url)); z.update(source=url,fetched=now)
  target=root/'history'/z['date']; target.mkdir(parents=True,exist_ok=True)
- (target/'00406A-v13.json').write_text(json.dumps(z,ensure_ascii=False,allow_nan=False),encoding='utf8')
- save('00406A-v13.json',z)
- history=[]
- for f in sorted((root/'history').glob('*/00406A-v13.json')):
-  h=json.loads(f.read_text()); history.append({'date':h['date'],'rows':h['rows']})
- save('00406A-v13-history.json',history); status['00406A']={'ok':True,'count':len(z['rows'])}
-except Exception as exc: status['00406A']={'ok':False,'error':str(exc)}
+ (target/'00406A-summary.json').write_text(json.dumps(z,ensure_ascii=False),encoding='utf8')
+ save('00406A-summary.json',z); status['fund_stocks']={'ok':True,'count':len(z['rows'])}
+except Exception as exc: status['fund_stocks']={'ok':False,'error':str(exc)}
+status['00406A']={'ok':False,'error':'合約明細來源尚未確認；不推算口數'}
 try:
  from html.parser import HTMLParser
  class Text(HTMLParser):
