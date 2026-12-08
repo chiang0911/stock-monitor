@@ -91,7 +91,35 @@ try:
  (target/'00406A-summary.json').write_text(json.dumps(z,ensure_ascii=False),encoding='utf8')
  save('00406A-summary.json',z); status['fund_stocks']={'ok':True,'count':len(z['rows'])}
 except Exception as exc: status['fund_stocks']={'ok':False,'error':str(exc)}
-status['00406A']={'ok':False,'error':'合約明細來源尚未確認；不推算口數'}
+try:
+ url='https://etf.ujusoft.com/api/derivatives'
+ doc=json.loads(fetch_text(url))
+ if doc.get('available') is not True: raise ValueError('API unavailable')
+ day=datetime.date.fromisoformat(doc['latest']['00406A']).isoformat()
+ z={'date':day.replace('-',''),'source':url,'fetched':now}
+ for k in ('current_options','current_futures','series','events','settlements','estimate_checks'):
+  a=doc.get(k)
+  if not isinstance(a,list): raise ValueError('Missing '+k)
+  z[k]=[r for r in a if isinstance(r,dict) and r.get('etf_code')=='00406A']
+ for k in ('current_options','current_futures'):
+  if any(r.get('trade_date')!=day for r in z[k]): raise ValueError('Mixed current dates')
+  for r in z[k]:
+   if not math.isfinite(float(r['contracts'])) or not r.get('contract_code'): raise ValueError('Invalid contract')
+ if not z['current_options'] and not z['current_futures']: raise ValueError('No fund positions returned; not assumed zero')
+ save('00406A-v16.json',z)
+ folder=root/'history'/z['date']; folder.mkdir(parents=True,exist_ok=True)
+ (folder/'00406A-v16.json').write_text(json.dumps(z,ensure_ascii=False,allow_nan=False),encoding='utf8')
+ status['00406A']={'ok':True,'count':len(z['current_options'])+len(z['current_futures'])}
+except Exception as exc: status['00406A']={'ok':False,'error':str(exc)}
+try:
+ url='https://etf.ujusoft.com/api/derivative-history?etf=00406A'
+ h=json.loads(fetch_text(url))
+ if h.get('available') is not True or h.get('etf')!='00406A': raise ValueError('History fund mismatch')
+ for k in ('legs','index','settlements','exposure'):
+  if not isinstance(h.get(k),list): raise ValueError('Missing '+k)
+ h.update(source=url,fetched=now); save('00406A-history16.json',h)
+ status['fund_history']={'ok':True,'count':len(h['exposure'])}
+except Exception as exc: status['fund_history']={'ok':False,'error':str(exc)}
 try:
  from html.parser import HTMLParser
  class Text(HTMLParser):
